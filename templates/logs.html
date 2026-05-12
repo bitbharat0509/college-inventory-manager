@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block title %}Activity Logs — CampusStock{% endblock %}
+
+{% block head %}
+<style>
+  .logs-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+  .log-item {
+    display: grid;
+    grid-template-columns: 90px 80px 1fr 1fr 150px;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 18px;
+    border-bottom: 1px solid var(--border);
+    font-size: .875rem;
+    transition: background .15s;
+  }
+  .log-item:last-child { border: none; }
+  .log-item:hover { background: var(--surface2); }
+  .log-head {
+    display: grid;
+    grid-template-columns: 90px 80px 1fr 1fr 150px;
+    gap: 12px;
+    padding: 10px 18px;
+    background: var(--surface2);
+    font-size: .7rem;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: .07em;
+  }
+  .action-badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px;
+    border-radius: 20px;
+    font-size: .7rem;
+    font-weight: 700;
+  }
+  .action-ADD { background: rgba(16,185,129,.12); color: var(--green); }
+  .action-UPDATE { background: rgba(59,130,246,.12); color: var(--accent); }
+  .action-DELETE { background: rgba(239,68,68,.12); color: var(--red); }
+  .action-REQUEST {background: rgba(245,158,11,.12);color: var(--gold);}
+  .log-empty { text-align: center; padding: 50px; color: var(--muted); }
+  .log-empty i { font-size: 2rem; margin-bottom: 12px; display: block; }
+
+  /* Filters */
+  .log-filters {
+    display: flex; align-items: center; gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .log-filters select, .log-filters input {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 12px;
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: .85rem;
+    outline: none;
+    cursor: pointer;
+  }
+  .log-filters input[type="text"] {
+    flex: 1; min-width: 160px;
+    cursor: text;
+  }
+  .log-count {
+    font-size: .78rem;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+  @media (max-width: 768px) {
+    .log-head, .log-item {
+      grid-template-columns: 80px 1fr 120px;
+    }
+    .log-head span:nth-child(2),
+    .log-head span:nth-child(4),
+    .log-item > *:nth-child(2),
+    .log-item > *:nth-child(4) {
+      display: none;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="topbar">
+  <div style="display:flex;align-items:center;gap:10px;">
+    <button class="hamburger" onclick="toggleSidebar()" aria-label="Toggle menu"><i class="fas fa-bars"></i></button>
+    <span class="topbar-title">Activity Logs</span>
+  </div>
+  <div class="topbar-actions">
+    <button class="btn btn-ghost btn-sm" onclick="loadLogs()"><i class="fas fa-rotate-right"></i> Refresh</button>
+  </div>
+</div>
+<div class="page-content">
+
+  <!-- Filters -->
+  <div class="log-filters">
+    <select id="logFilterAction" onchange="applyLogFilters()">
+      <option value="">All Actions</option>
+      <option value="ADD">ADD</option>
+      <option value="UPDATE">UPDATE</option>
+      <option value="DELETE">DELETE</option>
+      <option value="REQUEST">REQUEST</option>
+    </select>
+    <select id="logFilterUser" onchange="applyLogFilters()">
+      <option value="">All Users</option>
+    </select>
+    <input type="text" id="logSearchInput" placeholder="Search by item name…" oninput="applyLogFilters()" />
+  </div>
+  <div class="log-count" id="logCount"></div>
+
+  <div class="logs-card">
+    <div class="log-head">
+      <span>Action</span>
+      <span>Item ID</span>
+      <span>Item Name</span>
+      <span>User</span>
+      <span>Timestamp</span>
+    </div>
+    <div id="logsBody">
+      <div class="log-empty"><i class="fas fa-spinner fa-spin"></i>Loading…</div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  let allLogs = [];
+
+async function loadLogs() {
+
+  const logs = await api('/api/logs');
+
+  let requests = [];
+
+  try {
+    requests = await api('/api/requests');
+  } catch (e) {
+    requests = [];
+  }
+
+  const requestLogs = Array.isArray(requests)
+    ? requests.map(r => ({
+        action: 'REQUEST',
+        item_id: r.item_id,
+        item_name: r.item_name,
+        user: r.requested_by,
+        timestamp: r.timestamp
+      }))
+    : [];
+
+  if (logs.error) {
+    document.getElementById('logsBody').innerHTML =
+      '<div class="log-empty"><i class="fas fa-circle-exclamation"></i>Failed to load logs.</div>';
+    return;
+  }
+
+  allLogs = [...logs, ...requestLogs];
+
+  allLogs.sort((a, b) =>
+    new Date(b.timestamp) - new Date(a.timestamp)
+  );
+
+  populateUserFilter();
+  applyLogFilters();
+}
+
+  function populateUserFilter() {
+    const users = [...new Set(allLogs.map(l => l.user).filter(Boolean))].sort();
+    const sel = document.getElementById('logFilterUser');
+    sel.innerHTML = '<option value="">All Users</option>' + users.map(u => `<option value="${u}">${u}</option>`).join('');
+  }
+
+  function applyLogFilters() {
+    const action = document.getElementById('logFilterAction').value;
+    const user = document.getElementById('logFilterUser').value;
+    const search = document.getElementById('logSearchInput').value.toLowerCase();
+
+    const filtered = allLogs.filter(l => {
+      if (action && l.action !== action) return false;
+      if (user && l.user !== user) return false;
+      if (search && !(l.item_name || '').toLowerCase().includes(search) && !(l.item_id || '').toLowerCase().includes(search)) return false;
+      return true;
+    });
+
+    document.getElementById('logCount').textContent = `Showing ${filtered.length} of ${allLogs.length} log entries`;
+    renderLogs(filtered);
+  }
+
+  function renderLogs(logs) {
+    const body = document.getElementById('logsBody');
+    if (!logs.length) {
+      body.innerHTML = '<div class="log-empty"><i class="fas fa-clock-rotate-left"></i>No activity recorded yet.</div>';
+      return;
+    }
+    const icons = { ADD: 'fa-plus', UPDATE: 'fa-pen', DELETE: 'fa-trash' };
+    body.innerHTML = logs.map(l => `
+      <div class="log-item">
+        <span class="action-badge action-${l.action}">
+          <i class="fas ${icons[l.action] || 'fa-circle'}"></i>${l.action}
+        </span>
+        <code style="font-size:.78rem;color:var(--accent)">${l.item_id}</code>
+        <span>${l.item_name}</span>
+        <span style="color:var(--muted)">${l.user}</span>
+        <span style="color:var(--muted);font-size:.8rem">${l.timestamp}</span>
+      </div>`).join('');
+  }
+
+  loadLogs();
+</script>
+{% endblock %}
